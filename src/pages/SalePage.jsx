@@ -1,10 +1,17 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useCallback } from 'react'
 import Layout from '../components/Layout'
 import { api } from '../lib/api'
 import { isOwner } from '../lib/auth'
 
 const GREEN = '#1D9E75'
-
+// Phone number must be 9-10 digits (Thai format, no spaces or dashes)
+const PHONE_VALIDATION_PATTERN = /^\d{9,10}$/
+const CREATE_CUSTOMER_INPUT_STYLE_OVERRIDES = {
+  border: '1px solid #E0E0D8',
+  borderRadius: 8,
+  padding: 10,
+  marginBottom: 0,
+}
 
 export default function SalePage() {
   const [search, setSearch] = useState('')
@@ -14,11 +21,27 @@ export default function SalePage() {
   const [customers, setCustomers] = useState([])
   const [showCustomerPicker, setShowCustomerPicker] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState('cash')
-  const [isCredit, setIsCredit] = useState(false)
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(null)
   const [error, setError] = useState('')
+  const [showCreateCustomer, setShowCreateCustomer] = useState(false)
+  const [newCustomer, setNewCustomer] = useState({ name: '', phone: '' })
+  const [createCustomerLoading, setCreateCustomerLoading] = useState(false)
+  const [createCustomerError, setCreateCustomerError] = useState('')
   const searchTimer = useRef(null)
+  const [isCredit, setIsCredit] = useState(false)
+
+  // Optimize input handler to avoid new object spreads on every keystroke
+  const handleNewCustomerChange = useCallback((field) => (e) => {
+    setNewCustomer(prev => ({ ...prev, [field]: e.target.value }))
+  }, [])
+
+  // Utility to reset the create customer modal state
+  const resetCreateCustomerForm = useCallback(() => {
+    setShowCreateCustomer(false)
+    setCreateCustomerError('')
+    setNewCustomer({ name: '', phone: '' })
+  }, [])
 
   // Quick access items (no barcode products)
   const quickItems = ['ยาเส้น', 'ใบจาก', 'บุหรี่', 'เหล้าขาว', 'พริก', 'มะนาว']
@@ -104,6 +127,40 @@ export default function SalePage() {
     const data = await api.getCustomers()
     setCustomers(data)
     setShowCustomerPicker(true)
+  }
+
+  const handleCreateCustomer = async () => {
+    const name = newCustomer.name.trim()
+    const phone = newCustomer.phone.trim()
+
+    if (!name) {
+      setCreateCustomerError('กรุณากรอกชื่อลูกค้า')
+      return
+    }
+
+    if (phone && !PHONE_VALIDATION_PATTERN.test(phone)) {
+      setCreateCustomerError('กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง (ตัวเลข 9-10 หลัก ไม่ต้องมีเครื่องหมาย)')
+      return
+    }
+
+    setCreateCustomerLoading(true)
+    setCreateCustomerError('')
+    try {
+      const created = await api.createCustomer({ name, phone })
+      setCustomers(prev => [created, ...prev])
+      setCustomer(created)
+      resetCreateCustomerForm()
+      setShowCustomerPicker(false) // Fix: close picker if open after creation
+
+    } catch (e) {
+      console.error('Failed to create customer:', e)
+      const message = e instanceof Error && e.message
+        ? e.message
+        : 'ไม่สามารถสร้างลูกค้าได้ กรุณาลองใหม่อีกครั้ง'
+      setCreateCustomerError(message)
+    } finally {
+      setCreateCustomerLoading(false)
+    }
   }
 
   const total = cart.reduce((sum, c) => sum + c.unit_price * c.qty, 0)
@@ -278,15 +335,60 @@ export default function SalePage() {
               <button key={c.id} style={styles.modalItem} onClick={() => {
                 setCustomer(c)
                 setShowCustomerPicker(false)
-                handleCheckout(true)
+                setIsCredit(false) // Reset credit state after picking customer
               }}>
                 {c.name}
                 {c.phone && <span style={{ color: '#999', fontSize: 12 }}> • {c.phone}</span>}
               </button>
             ))}
+            <button style={{ ...styles.modalItem, color: GREEN, fontWeight: 600 }} onClick={() => setShowCreateCustomer(true)}>
+              + เพิ่มลูกค้าใหม่
+            </button>
             <button style={styles.modalCancel} onClick={() => { setShowCustomerPicker(false); setIsCredit(false) }}>
               ยกเลิก
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Create customer modal */}
+      {showCreateCustomer && (
+        <div style={styles.modal}>
+          <div style={styles.modalBox}>
+            <div style={styles.modalTitle}>เพิ่มลูกค้าใหม่</div>
+            <div style={{ display: 'flex', gap: 10, marginBottom: 16 }}>
+              <input
+                style={{ ...styles.searchInput, ...CREATE_CUSTOMER_INPUT_STYLE_OVERRIDES }}
+                placeholder="ชื่อลูกค้า"
+                value={newCustomer.name}
+                onChange={handleNewCustomerChange('name')}
+                autoFocus
+              />
+              <input
+                type="tel"
+
+                style={{ ...styles.searchInput, ...CREATE_CUSTOMER_INPUT_STYLE_OVERRIDES }}
+                placeholder="เบอร์โทร (ไม่บังคับ)"
+                value={newCustomer.phone}
+                onChange={handleNewCustomerChange('phone')}
+              />
+            </div>
+            {createCustomerError && <div style={{ color: '#C0392B', marginBottom: 8 }}>{createCustomerError}</div>}
+            <div style={{ display: 'flex', gap: 10, marginBottom: 8 }}>
+              <button
+                style={{ ...styles.btnCash, flex: 1, marginBottom: 0, opacity: createCustomerLoading ? 0.7 : 1 }}
+                onClick={handleCreateCustomer}
+                disabled={createCustomerLoading}
+              >
+                {createCustomerLoading ? 'กำลังบันทึก...' : 'บันทึก'}
+              </button>
+              <button
+                style={{ ...styles.modalCancel, flex: 1, marginTop: 0 }}
+                onClick={resetCreateCustomerForm}
+              >
+                ยกเลิก
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -393,4 +495,3 @@ const styles = {
     fontFamily: "'Sarabun', sans-serif", color: '#666',
   },
 }
-
